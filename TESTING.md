@@ -12,7 +12,10 @@ For faster iteration, enter the development shell with `nix develop` and run:
 
 ## Adding tests
 
-Tests are in the `tests` module at the bottom of `src/main.rs`. Test the math by calling functions directly. Test systems by adding only the ones needed to an empty `App`, as in `resizing_the_window_replaces_and_redraws_the_image`. This needs no window or GPU.
+Tests are in a `tests` module at the bottom of each source file.
+
+- **Renderer**: draw with a `Canvas` and compare it to `reference_color` using `assert_shows`. `for_each_kernel_and_view` runs a test with every kernel the CPU supports, so AVX2 and AVX-512 are only tested on CPUs that have them.
+- **App**: test systems with `test_app`, which needs no window or GPU.
 
 ## Manual checks
 
@@ -20,4 +23,4 @@ The tests do not cover what reaches the screen. After updating Bevy, run the app
 
 1. Scrolling zooms around the cursor.
 2. The image fills the window after resizing it, and still responds to scrolling.
-3. The arrow keys change the detail and WASD pans.
+3. The arrow keys change the detail and WASD pans, smoothly while held.

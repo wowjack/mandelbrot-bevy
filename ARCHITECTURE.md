@@ -1,19 +1,33 @@
 # Architecture
 
-A single Bevy app in `src/main.rs`. It computes the Mandelbrot set on the CPU, writes it to an image, and shows that image as a sprite filling the window.
+A Bevy app that computes the Mandelbrot set on the CPU, writes it to an image, and shows that image as a sprite filling the window.
 
 ## Components
 
-- **State**: `MandelbrotRender`, a component on the sprite entity. It holds the image handle, maximum iterations (`depth`), complex-plane units per pixel (`scale`), and the point at the center of the image (`center`).
-- **Input**: `handle_scroll` zooms around the cursor. `handle_keys` changes `depth` (up/down arrows) and pans (WASD). `window_resized` resizes the image to match the window. `handle_drag` is not registered, so dragging does nothing.
-- **Rendering**: `handle_redraw` calls `draw_image`, which colors each pixel using `get_color`. Points in the set are black; the rest get a palette color from a fractional escape count, which avoids visible bands and does not depend on the maximum iterations. Pixels are computed in parallel with rayon on native targets and sequentially on wasm.
-- **Overlay**: `update_cursor_text` and `update_depth_text` update the text at the top of the window. Bevy's `FpsOverlayPlugin` shows the frame rate.
+- **App** (`src/main.rs`): the window, input, and text.
+  - `MandelbrotRender` holds what to draw: the image handle, maximum iterations (`depth`), complex-plane units per pixel (`scale`), and the point at the center of the image (`center`).
+  - `handle_scroll` zooms around the cursor. `handle_keys` changes `depth` (up/down arrows) and pans (WASD). `window_resized` resizes the image to match the window. `handle_drag` is not registered, so dragging does nothing.
+  - `update_cursor_text` and `update_depth_text` update the text at the top of the window. Bevy's `FpsOverlayPlugin` shows the frame rate.
+- **Renderer** (`src/mandelbrot/mod.rs`): draws a `View` to RGBA pixels. It knows nothing about the app.
+- **Kernel** (`src/mandelbrot/kernel.rs`): the inner loop, which iterates 32 points at once. There are versions for AVX-512, AVX2, and any other CPU, including wasm. The fastest supported one is picked at startup, and they all give identical results. All `unsafe` code is in this file.
 
 ## Data flow
 
-Input systems change `MandelbrotRender` and trigger `RedrawEvent`. The `handle_redraw` observer then recomputes the whole image, and Bevy uploads it to the GPU. Nothing is recomputed when there is no input.
+Input systems change `MandelbrotRender`. If it changed, `redraw` then draws the image, so there is at most one redraw per frame however many input events there were.
 
 A resize must replace the image handle instead of resizing the image in place. Resizing allocates a new GPU texture, and Bevy's sprite material only binds the texture when the material is created.
+
+## Reusing the previous image
+
+The renderer keeps the value of z for every black pixel, which takes 16 bytes per pixel. It uses this to do as little as possible:
+
+- **Panning by whole pixels** moves the image and the z values, and only draws the pixels that come into view.
+- **Increasing the maximum iterations** continues iterating the black pixels from where they stopped. The color of the others can't change, as it only depends on how quickly they escape.
+- **Anything else** draws the whole image.
+
+Pixels keep the exact same point when panning, as only a whole number of pixels is added to the coordinates. If rounding of the center puts the image more than a tenth of a pixel off, it is drawn again.
+
+Points in the two largest regions of the set are found with a formula instead of iterating.
 
 ## Environment
 
