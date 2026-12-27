@@ -1,20 +1,29 @@
 mod mandelbrot;
 
+use std::time::Duration;
+
 use bevy::asset::RenderAssetUsages;
 use bevy::dev_tools::fps_overlay::FpsOverlayPlugin;
 use bevy::math::DVec2;
 use bevy::{prelude::*};
 use bevy::render::render_resource::*;
-use bevy::window::{PrimaryWindow, WindowResized};
+use bevy::time::Real;
+use bevy::window::{PrimaryWindow, RequestRedraw, WindowResized};
+use bevy::winit::WinitSettings;
 
 use mandelbrot::{Renderer, View};
+
+/// How long to keep rendering frames after the view changes.
+const SETTLE_TIME: Duration = Duration::from_millis(500);
 
 fn main() {
     App::new()
         .add_plugins((DefaultPlugins, FpsOverlayPlugin::default()))
         .add_systems(Startup, init)
+        // Only render when there is input, or when `keep_rendering` asks for it.
+        .insert_resource(WinitSettings::desktop_app())
         .add_systems(Update, (
-            (window_resized, handle_keys, redraw).chain(),
+            (window_resized, handle_keys, redraw, keep_rendering).chain(),
             update_cursor_text,
             update_depth_text
         ))
@@ -233,6 +242,24 @@ fn redraw(
     canvas.0.draw(data, size, View { center: surface.center, scale: surface.scale, depth: surface.depth });
 }
 
+/// Requests frames for a while after the view changes.
+///
+/// A changed image can take a few frames to reach the screen, as Bevy prepares it in the background.
+/// This also makes holding a key smooth, as it changes the view every frame.
+fn keep_rendering(
+    changed: Query<(), Changed<MandelbrotRender>>,
+    time: Res<Time<Real>>,
+    mut last_change: Local<Duration>,
+    mut requests: MessageWriter<RequestRedraw>
+) {
+    if !changed.is_empty() {
+        *last_change = time.elapsed();
+    }
+    if time.elapsed() - *last_change < SETTLE_TIME {
+        requests.write(RequestRedraw);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,8 +269,10 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Assets<Image>>()
             .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<Time<Real>>()
             .add_message::<WindowResized>()
-            .add_systems(Update, (window_resized, handle_keys, redraw).chain());
+            .add_message::<RequestRedraw>()
+            .add_systems(Update, (window_resized, handle_keys, redraw, keep_rendering).chain());
 
         let image = Image::new_fill(
             Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
@@ -314,5 +343,23 @@ mod tests {
             assert_eq!(surface(&app, entity).center.x, 0.125 * frame as f64);
             assert_is_drawn(&app, entity);
         }
+    }
+
+    #[test]
+    fn frames_are_only_requested_shortly_after_a_change() {
+        let (mut app, entity) = test_app();
+        let mut update = |change: bool, elapsed: Duration| {
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(elapsed);
+            if change {
+                app.world_mut().get_mut::<MandelbrotRender>(entity).unwrap().depth += 1;
+            }
+            app.update();
+            app.world_mut().resource_mut::<Messages<RequestRedraw>>().drain().count()
+        };
+        assert_eq!(update(false, Duration::ZERO), 1, "after starting");
+        assert_eq!(update(false, SETTLE_TIME / 2), 1);
+        assert_eq!(update(false, SETTLE_TIME), 0);
+        assert_eq!(update(true, SETTLE_TIME), 1, "after a change");
+        assert_eq!(update(false, SETTLE_TIME), 0);
     }
 }

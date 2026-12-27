@@ -24,3 +24,4 @@ The tests do not cover what reaches the screen. After updating Bevy, run the app
 1. Scrolling zooms around the cursor.
 2. The image fills the window after resizing it, and still responds to scrolling.
 3. The arrow keys change the detail and WASD pans, smoothly while held.
+4. The window is up to date after starting and resizing without any other input.

@@ -15,6 +15,8 @@ A Bevy app that computes the Mandelbrot set on the CPU, writes it to an image, a
 
 Input systems change `MandelbrotRender`. If it changed, `redraw` then draws the image, so there is at most one redraw per frame however many input events there were.
 
+The app only renders frames when there is input. `keep_rendering` requests more for a short time after the view changes, as a new image can take a few frames to reach the screen. This means the FPS overlay is only meaningful while the view is changing.
+
 A resize must replace the image handle instead of resizing the image in place. Resizing allocates a new GPU texture, and Bevy's sprite material only binds the texture when the material is created.
 
 ## Reusing the previous image
