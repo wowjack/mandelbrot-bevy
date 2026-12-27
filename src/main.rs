@@ -171,11 +171,14 @@ fn handle_drag(
 }
 
 fn handle_scroll(
-    on: On<PointerScroll>,
+    mut on: On<PointerScroll>,
     mut surface_query: Query<&mut MandelbrotRender>,
     window_query: Query<&Window, With<PrimaryWindow>>,
     camera_query: Query<(&Camera, &GlobalTransform)>
 ) {
+    // Otherwise scrolling over text zooms several times, as the event is also sent to the text's parent and the window.
+    on.propagate(false);
+
     let Ok(window) = window_query.single() else { return };
     let Ok(mut surface) = surface_query.single_mut() else { return };
     let Ok((camera, camera_gtrans)) = camera_query.single() else { return };
@@ -363,6 +366,47 @@ mod tests {
             assert_is_drawn(&app, entity);
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(key);
         }
+    }
+
+    #[test]
+    fn scrolling_over_text_zooms_once_around_the_cursor() {
+        use bevy::camera::{CameraProjection, NormalizedRenderTarget, RenderTargetInfo};
+        use bevy::input::{mouse::MouseScrollUnit, touch::TouchPhase};
+        use bevy::picking::{backend::HitData, pointer::{Location, PointerId}};
+        use bevy::window::WindowRef;
+
+        let (mut app, entity) = test_app();
+        app.add_observer(handle_scroll);
+
+        // The cursor is 4 pixels right of and above the center of a 16x16 window
+        let mut window = Window { resolution: (16, 16).into(), ..default() };
+        window.set_cursor_position(Some(Vec2::new(12., 4.)));
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let mut camera = Camera::default();
+        camera.computed.target_info = Some(RenderTargetInfo { physical_size: UVec2::splat(16), scale_factor: 1. });
+        let mut projection = OrthographicProjection::default_2d();
+        projection.update(16., 16.);
+        camera.computed.clip_from_view = projection.get_clip_from_view();
+        let camera = app.world_mut().spawn((camera, GlobalTransform::IDENTITY)).id();
+
+        let text = app.world_mut().spawn_empty().id();
+        app.world_mut().spawn_empty().add_child(text);
+        let target = NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
+        app.world_mut().trigger(PointerScroll {
+            entity: text,
+            pointer: Pointer::new(PointerId::Mouse, Location { target, position: Vec2::new(12., 4.) }),
+            unit: MouseScrollUnit::Line,
+            x: 0.,
+            y: 1.,
+            hit: HitData::new(camera, 0., None, None),
+            phase: TouchPhase::Moved
+        });
+
+        let surface = surface(&app, entity);
+        assert!((surface.scale - 0.125 * 0.8).abs() < 1e-9, "scale is {}", surface.scale);
+        // The point under the cursor stays the same
+        let under_cursor = surface.center + DVec2::new(4., -4.) * surface.scale;
+        assert!((under_cursor - DVec2::new(4., -4.) * 0.125).length() < 1e-6, "{under_cursor}");
     }
 
     #[test]
