@@ -6,7 +6,7 @@ A single Bevy app in `src/main.rs`. It computes the Mandelbrot set on the CPU, w
 
 - **State**: `MandelbrotRender`, a component on the sprite entity. It holds the image handle, maximum iterations (`depth`), complex-plane units per pixel (`scale`), and the point at the center of the image (`center`).
 - **Input**: `handle_scroll` zooms around the cursor. `handle_keys` changes `depth` (up/down arrows) and pans (WASD). `window_resized` resizes the image to match the window. `handle_drag` is not registered, so dragging does nothing.
-- **Rendering**: `handle_redraw` calls `draw_image`, which colors each pixel using `get_color`. Pixels are computed in parallel with rayon on native targets and sequentially on wasm.
+- **Rendering**: `handle_redraw` calls `draw_image`, which colors each pixel using `get_color`. Points in the set are black; the rest get a palette color from a fractional escape count, which avoids visible bands and does not depend on the maximum iterations. Pixels are computed in parallel with rayon on native targets and sequentially on wasm.
 - **Overlay**: `update_cursor_text` and `update_depth_text` update the text at the top of the window. Bevy's `FpsOverlayPlugin` shows the frame rate.
 
 ## Data flow

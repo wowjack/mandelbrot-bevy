@@ -299,33 +299,69 @@ fn draw_image(
 
 }
 
+/// Points in the set are black. Other points are colored by how quickly they escape,
+/// so a point keeps its color when the maximum iterations change.
 #[inline(always)]
 fn get_color(cx: f64, cy: f64, max_depth: u32) -> (u8, u8, u8, u8) {
+    match escape_count(cx, cy, max_depth) {
+        None => (0, 0, 0, 255),
+        Some(count) => palette(count / PALETTE_PERIOD),
+    }
+}
+
+/// Number of escape iterations covered by one cycle of the palette.
+const PALETTE_PERIOD: f32 = 32.;
+
+/// Fractional number of iterations before the point escapes, or `None` if it takes `max_depth` or more.
+#[inline(always)]
+fn escape_count(cx: f64, cy: f64, max_depth: u32) -> Option<f32> {
     let mut zx = 0.0;
     let mut zy = 0.0;
 
     let mut zx2 = 0.0;
     let mut zy2 = 0.0;
 
-    let mut iter = max_depth;
+    let mut iter = 0;
 
-    while zx2 + zy2 <= 4.0 && iter > 0 {
+    while zx2 + zy2 <= 4.0 && iter < max_depth {
         zy = 2.0 * zx * zy + cy;
         zx = zx2 - zy2 + cx;
 
         zx2 = zx * zx;
         zy2 = zy * zy;
 
-        iter -= 1;
+        iter += 1;
     }
-    
-    match iter {
-        0 => (0, 0, 0, 255),
-        other => {
-            let num: u32 = other * 256*256*256/300;
-            ((num/(256*256)) as u8, ((num/256)%256) as u8, (num%256) as u8, 255)
+
+    if iter == max_depth {
+        return None;
+    }
+
+    // The fractional part is only accurate far from the origin, so iterate a little further.
+    for _ in 0..8 {
+        if zx2 + zy2 > 65536.0 {
+            break;
         }
+        zy = 2.0 * zx * zy + cy;
+        zx = zx2 - zy2 + cx;
+
+        zx2 = zx * zx;
+        zy2 = zy * zy;
+
+        iter += 1;
     }
+
+    // An escaping |z| roughly squares every iteration, so log2(log2(|z|)) grows by one each time.
+    let log_abs_z = ((zx2 + zy2) as f32).log2() / 2.;
+    // Points very far from the origin would otherwise be negative.
+    Some((iter as f32 + 1. - log_abs_z.log2()).max(0.))
+}
+
+/// Cyclic gradient that repeats every time `t` increases by one: dark blue, light blue, cream, orange, brown.
+#[inline(always)]
+fn palette(t: f32) -> (u8, u8, u8, u8) {
+    let channel = |offset: f32| (255. * (0.5 - 0.5 * ((t + offset) * std::f32::consts::TAU).cos())) as u8;
+    (channel(0.), channel(0.1), channel(0.2), 255)
 }
 
 #[cfg(test)]
@@ -356,8 +392,35 @@ mod tests {
 
     #[test]
     fn points_outside_the_set_are_colored() {
-        // Escapes after one iteration, leaving 9 of 10: 9 * 256^3 / 300 = 0x07AE14
-        assert_eq!(get_color(3., 0., 10), (0x07, 0xAE, 0x14, 255));
+        assert_ne!(get_color(3., 0., 10), (0, 0, 0, 255));
+        assert_ne!(get_color(0.3, 0.6, 500), (0, 0, 0, 255));
+    }
+
+    #[test]
+    fn color_does_not_depend_on_max_iterations() {
+        let color = get_color(0.5, 0.5, 10);
+        assert_ne!(color, (0, 0, 0, 255));
+        for depth in 11..=500 {
+            assert_eq!(get_color(0.5, 0.5, depth), color);
+        }
+    }
+
+    #[test]
+    fn colors_change_smoothly() {
+        // From just outside the set to well past where points escape immediately
+        let colors: Vec<_> = (0..30_000).map(|i| get_color(0.3 + i as f64 * 0.0001, 0., 500)).collect();
+        for pair in colors.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            let step = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)).max(a.2.abs_diff(b.2));
+            assert!(step <= 4, "{a:?} -> {b:?}");
+        }
+    }
+
+    #[test]
+    fn extremely_distant_points_have_the_first_palette_color() {
+        for distance in [1e100, 1e200, f64::MAX] {
+            assert_eq!(get_color(distance, distance, 500), palette(0.));
+        }
     }
 
     #[test]
