@@ -16,6 +16,9 @@ use mandelbrot::{Renderer, View};
 /// How long to keep rendering frames after the view changes.
 const SETTLE_TIME: Duration = Duration::from_millis(500);
 
+/// Highest maximum iterations that can be selected.
+const MAX_DEPTH: u32 = 5000;
+
 fn main() {
     App::new()
         .add_plugins((DefaultPlugins, FpsOverlayPlugin::default()))
@@ -209,10 +212,12 @@ fn handle_keys(
 ) {
     let Ok(mut surface) = surface_query.single_mut() else { return };
 
+    // Proportional, so that high values don't take long to reach and low values can be selected precisely.
+    let depth_step = (surface.depth / 50).max(1);
     if keys.pressed(KeyCode::ArrowUp) {
-        surface.depth = (surface.depth+1).min(500);
+        surface.depth = (surface.depth + depth_step).min(MAX_DEPTH);
     } else if keys.pressed(KeyCode::ArrowDown) {
-        surface.depth = (surface.depth-1).max(1);
+        surface.depth = (surface.depth - depth_step).max(1);
     }
 
     if keys.pressed(KeyCode::KeyW) {
@@ -342,6 +347,21 @@ mod tests {
             assert_eq!(surface(&app, entity).depth, 50 + frame);
             assert_eq!(surface(&app, entity).center.x, 0.125 * frame as f64);
             assert_is_drawn(&app, entity);
+        }
+    }
+
+    #[test]
+    fn holding_the_arrow_keys_reaches_the_depth_limits_in_seconds() {
+        let (mut app, entity) = test_app();
+        for (key, limit) in [(KeyCode::ArrowUp, MAX_DEPTH), (KeyCode::ArrowDown, 1)] {
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            // Six seconds at 60 frames per second
+            for _ in 0..360 {
+                app.update();
+            }
+            assert_eq!(surface(&app, entity).depth, limit);
+            assert_is_drawn(&app, entity);
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(key);
         }
     }
 
