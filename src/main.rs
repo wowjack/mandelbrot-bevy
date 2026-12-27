@@ -13,7 +13,6 @@ fn main() {
         .add_plugins((DefaultPlugins, FpsOverlayPlugin::default()))
         .add_systems(Startup, init)
         .add_systems(Update, (window_resized, handle_keys, update_cursor_text, update_depth_text))
-        .add_observer(handle_drag)
         .add_observer(handle_scroll)
         .add_observer(handle_redraw)
         .run();
@@ -79,7 +78,7 @@ fn init(
 
 
 #[derive(Component)]
-#[require(Node, TextFont = TextFont::from_font_size(20.), Text = Text::new("CURSOR POS: "))]
+#[require(Node, TextFont = TextFont::from_font_size(FontSize::Px(20.)), Text = Text::new("CURSOR POS: "))]
 struct CursorText;
 
 fn update_cursor_text(
@@ -101,7 +100,7 @@ fn update_cursor_text(
 }
 
 #[derive(Component)]
-#[require(Node, TextFont = TextFont::from_font_size(20.), Text = Text::new("MAX ITERATIONS: "))]
+#[require(Node, TextFont = TextFont::from_font_size(FontSize::Px(20.)), Text = Text::new("MAX ITERATIONS: "))]
 struct DepthText;
 
 fn update_depth_text(
@@ -118,26 +117,33 @@ fn update_depth_text(
 
 fn window_resized(
     mut messages: MessageReader<WindowResized>,
-    mut surface_query: Query<&mut MandelbrotRender>,
+    mut surface_query: Query<(&mut MandelbrotRender, &mut Sprite)>,
     mut assets: ResMut<Assets<Image>>,
     mut commands: Commands
 ) {
     for message in messages.read() {
-        let Ok(surface) = surface_query.single_mut() else { continue };
-        let Some(img) = assets.get_mut(surface.image_handle.id()) else { continue };
+        let Ok((mut surface, mut sprite)) = surface_query.single_mut() else { continue };
+        let Some(mut img) = assets.remove(surface.image_handle.id()) else { continue };
 
         img.resize(Extent3d { width: message.width as u32, height: message.height as u32, depth_or_array_layers: 1 } );
+
+        // Resizing allocates a new GPU texture, but a sprite's material only binds the texture once.
+        // A new handle gives the sprite a new material, otherwise it would keep showing the old texture.
+        let handle = assets.add(img);
+        sprite.image = handle.clone();
+        surface.image_handle = handle;
+
         commands.trigger(RedrawEvent);
     }
 }
 
+#[expect(dead_code, reason = "drag to pan is disabled; add it as an observer in main to enable it")]
 fn handle_drag(
-    on: On<Pointer<Drag>>,
+    on: On<PointerDrag>,
     mut surface_query: Query<&mut MandelbrotRender>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
     mut commands: Commands
 ) {
-    return;
     let Ok((camera, camera_gtrans)) = camera_query.single() else { return };
     let Ok(delta_pos) = camera.viewport_to_world_2d(camera_gtrans, on.delta) else { return };
     let Ok(zero_pos) = camera.viewport_to_world_2d(camera_gtrans, Vec2::ZERO) else { return };
@@ -152,7 +158,7 @@ fn handle_drag(
 }
 
 fn handle_scroll(
-    on: On<Pointer<Scroll>>,
+    on: On<PointerScroll>,
     mut surface_query: Query<&mut MandelbrotRender>,
     window_query: Query<&Window, With<PrimaryWindow>>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
@@ -241,9 +247,9 @@ fn handle_redraw(
     mut assets: ResMut<Assets<Image>>
 ) {
     let mr = query.single().unwrap();
-    let image = assets.get_mut(mr.image_handle.id()).unwrap();
+    let mut image = assets.get_mut(mr.image_handle.id()).unwrap();
 
-    draw_image(image, mr);
+    draw_image(&mut image, mr);
 }
 
 fn draw_image(
@@ -313,11 +319,90 @@ fn get_color(cx: f64, cy: f64, max_depth: u32) -> (u8, u8, u8, u8) {
         iter -= 1;
     }
     
-    return match iter {
+    match iter {
         0 => (0, 0, 0, 255),
         other => {
             let num: u32 = other * 256*256*256/300;
             ((num/(256*256)) as u8, ((num/256)%256) as u8, (num%256) as u8, 255)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+    fn blank_image(width: u32, height: u32) -> Image {
+        Image::new_fill(
+            Extent3d { width, height, depth_or_array_layers: 1 },
+            TextureDimension::D2,
+            &[255, 0, 0, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+        )
+    }
+
+    fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
+        img.pixel_bytes(UVec3::new(x, y, 0)).unwrap().try_into().unwrap()
+    }
+
+    #[test]
+    fn points_in_the_set_are_black() {
+        assert_eq!(get_color(0., 0., 100), (0, 0, 0, 255));
+        assert_eq!(get_color(-1., 0., 100), (0, 0, 0, 255));
+    }
+
+    #[test]
+    fn points_outside_the_set_are_colored() {
+        // Escapes after one iteration, leaving 9 of 10: 9 * 256^3 / 300 = 0x07AE14
+        assert_eq!(get_color(3., 0., 10), (0x07, 0xAE, 0x14, 255));
+    }
+
+    #[test]
+    fn draw_image_maps_pixels_to_the_complex_plane() {
+        let mut img = blank_image(40, 20);
+        let surface = MandelbrotRender {
+            image_handle: Handle::default(),
+            depth: 50,
+            scale: 0.1,
+            center: DVec2::ZERO,
+        };
+        draw_image(&mut img, &surface);
+
+        assert_eq!(pixel(&img, 20, 10), BLACK); // 0 + 0i
+        assert_eq!(pixel(&img, 10, 10), BLACK); // -1 + 0i
+        assert_ne!(pixel(&img, 30, 10), BLACK); // 1 + 0i
+        assert_ne!(pixel(&img, 0, 0), BLACK); // -2 - 1i
+    }
+
+    #[test]
+    fn resizing_the_window_replaces_and_redraws_the_image() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .add_message::<WindowResized>()
+            .add_systems(Update, window_resized)
+            .add_observer(handle_redraw);
+
+        let old = app.world_mut().resource_mut::<Assets<Image>>().add(blank_image(8, 8));
+        let entity = app.world_mut().spawn((
+            Sprite::from_image(old.clone()),
+            MandelbrotRender { image_handle: old.clone(), depth: 50, scale: 0.1, center: DVec2::ZERO },
+        )).id();
+        let window = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(WindowResized { window, width: 40., height: 20. });
+        app.update();
+
+        let surface = app.world().get::<MandelbrotRender>(entity).unwrap();
+        let sprite = app.world().get::<Sprite>(entity).unwrap();
+        assert_ne!(surface.image_handle, old, "the sprite would keep showing the old texture");
+        assert_eq!(surface.image_handle, sprite.image);
+
+        let images = app.world().resource::<Assets<Image>>();
+        assert_eq!(images.len(), 1, "the old image should be removed");
+        let img = images.get(&surface.image_handle).unwrap();
+        assert_eq!(img.size(), UVec2::new(40, 20));
+        assert_eq!(pixel(img, 20, 10), BLACK);
     }
 }
