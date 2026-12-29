@@ -22,6 +22,36 @@
         vulkan-loader
         wayland
       ];
+
+      # Must be the same version as the wasm-bindgen crate. When that changes, update the version
+      # and replace both hashes with `lib.fakeHash`; the build then prints the right ones.
+      wasmBindgen = pkgs:
+        let
+          version = "0.2.131";
+          crates = (lib.importTOML ./Cargo.lock).package;
+          locked = (lib.findFirst (crate: crate.name == "wasm-bindgen") null crates).version;
+          src = pkgs.fetchCrate {
+            pname = "wasm-bindgen-cli";
+            inherit version;
+            hash = "sha256-Yd6yWYGO9K0GapVloCYjBDmGPNhjQ4GjwfguNRld5pI=";
+          };
+        in
+        assert lib.assertMsg (version == locked)
+          "flake.nix has wasm-bindgen ${version}, but Cargo.lock has ${locked}";
+        (pkgs.buildWasmBindgenCli {
+          inherit src;
+          cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+            inherit src;
+            inherit (src) pname version;
+            hash = "sha256-Loul5MW8UXz7aZ9CMRUAqIhjeqxedHDc4tMFcZFhZME=";
+          };
+        }).overrideAttrs (old: {
+          # New in this version, and not yet in nixpkgs' list of libraries for it.
+          buildInputs = old.buildInputs ++ [ pkgs.aws-lc ];
+        });
+
+      # Used by `just build-web`.
+      webTools = pkgs: with pkgs; [ binaryen just lld (wasmBindgen pkgs) ];
     in
     {
       packages = forAllSystems (pkgs:
@@ -29,6 +59,34 @@
           manifest = lib.importTOML ./Cargo.toml;
         in
         {
+          # Static files for the web version.
+          web = pkgs.rustPlatform.buildRustPackage {
+            pname = "${manifest.package.name}-web";
+            inherit (manifest.package) version;
+
+            src = lib.fileset.toSource {
+              root = ./.;
+              fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./justfile ./src ./web ];
+            };
+            cargoLock.lockFile = ./Cargo.lock;
+
+            nativeBuildInputs = webTools pkgs;
+            dontUseJustBuild = true;
+            dontUseJustCheck = true;
+            dontUseJustInstall = true;
+
+            buildPhase = "just build-web";
+            doCheck = false; # the tests run in the default package
+            installPhase = "cp -r target/web $out";
+
+            meta = {
+              inherit (manifest.package) description;
+              homepage = manifest.package.repository;
+              license = lib.licenses.mit;
+              platforms = systems;
+            };
+          };
+
           default = pkgs.rustPlatform.buildRustPackage {
             pname = manifest.package.name;
             inherit (manifest.package) version;
@@ -57,22 +115,25 @@
           };
         });
 
-      # `nix flake check` builds the package, which runs the tests, and lints it.
+      # `nix flake check` builds both packages, runs the tests, and lints for native and the web.
       checks = forAllSystems (pkgs:
         let
-          package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-        in
-        {
-          inherit package;
+          inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) default web;
 
-          clippy = package.overrideAttrs (old: {
+          clippy = package: args: package.overrideAttrs (old: {
             pname = "${old.pname}-clippy";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
-            buildPhase = "cargo clippy --offline --all-targets -- --deny warnings";
+            buildPhase = "cargo clippy --offline --all-targets ${args} -- --deny warnings";
             doCheck = false;
             installPhase = "touch $out";
             postFixup = "";
           });
+        in
+        {
+          package = default;
+          inherit web;
+          clippy = clippy default "";
+          clippy-web = clippy web "--target wasm32-unknown-unknown";
         });
 
       devShells = forAllSystems (pkgs: {
@@ -80,12 +141,12 @@
           packages = with pkgs; [
             cargo
             clippy
-            lld # links the wasm32-unknown-unknown target
+            miniserve # serves the web version for `just dev-web`
             pkg-config
             rust-analyzer
             rustc
             rustfmt
-          ];
+          ] ++ webTools pkgs;
           buildInputs = buildLibs pkgs;
 
           env = {

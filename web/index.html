@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mandelbrot</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: black;
+      }
+
+      canvas {
+        display: block;
+        outline: none;
+        touch-action: none;
+      }
+
+      #status {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        color: white;
+        font: 1.25rem sans-serif;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mandelbrot" tabindex="0"></canvas>
+    <p id="status" role="status">Loading…</p>
+    <script type="module">
+      const status = document.getElementById("status");
+      try {
+        // Without it the app only fails after `init` has finished.
+        if (!document.createElement("canvas").getContext("webgl2")) {
+          throw new Error("WebGL2 is not available");
+        }
+        const { default: init } = await import("./mandelbrot_bevy.js");
+        await init();
+        status.remove();
+        // Keys only reach the app while the canvas has focus.
+        document.getElementById("mandelbrot").focus();
+      } catch (error) {
+        console.error(error);
+        status.textContent = "The app failed to start. It needs a browser with WebGL2.";
+      }
+    </script>
+  </body>
+</html>

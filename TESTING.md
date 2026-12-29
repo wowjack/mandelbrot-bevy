@@ -2,13 +2,9 @@
 
 ## Running
 
-`nix flake check` builds the package, runs the tests, and runs clippy with warnings denied. It builds Bevy in release mode, so the first run is slow.
+In the development shell (`nix develop`), `just check` checks the formatting, runs clippy for native and the web with warnings denied, and runs the tests.
 
-For faster iteration, enter the development shell with `nix develop` and run:
-
-- `cargo test`
-- `cargo clippy --all-targets -- --deny warnings`
-- `cargo check --target wasm32-unknown-unknown`, as the flake check does not cover wasm
+`nix flake check` runs clippy and the tests, and also builds the native and web packages. It builds Bevy in release mode, so the first run is slow.
 
 ## Adding tests
 
@@ -19,7 +15,7 @@ Tests are in a `tests` module at the bottom of each source file.
 
 ## Manual checks
 
-The tests do not cover what reaches the screen. After updating Bevy, run the app and check that:
+The tests do not cover what reaches the screen, and only run natively. After updating Bevy, run the app with `just dev`, and in a browser with `just dev-web`, and check that:
 
 1. Scrolling zooms around the cursor.
 2. The image fills the window after resizing it, and still responds to scrolling.

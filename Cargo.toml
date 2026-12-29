@@ -16,6 +16,10 @@ bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.11.0"
 
+[lints.rust]
+# Only `src/mandelbrot/kernel.rs` is allowed to use it, for vector instructions
+unsafe_code = "deny"
+
 # Computing the image is too slow without any optimization
 [profile.dev]
 opt-level = 1

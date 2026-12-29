@@ -9,7 +9,8 @@ A Bevy app that computes the Mandelbrot set on the CPU, writes it to an image, a
   - `handle_scroll` zooms around the cursor. `handle_keys` changes `depth` (up/down arrows) and pans (WASD). `window_resized` resizes the image to match the window. `handle_drag` is not registered, so dragging does nothing.
   - `update_cursor_text` and `update_depth_text` update the text at the top of the window. Bevy's `FpsOverlayPlugin` shows the frame rate.
 - **Renderer** (`src/mandelbrot/mod.rs`): draws a `View` to RGBA pixels. It knows nothing about the app.
-- **Kernel** (`src/mandelbrot/kernel.rs`): the inner loop, which iterates 32 points at once. There are versions for AVX-512, AVX2, and any other CPU, including wasm. The fastest supported one is picked at startup, and they all give identical results. All `unsafe` code is in this file.
+- **Kernel** (`src/mandelbrot/kernel.rs`): the inner loop, which iterates 32 points at once. There are versions for AVX-512, AVX2, and any other CPU, including wasm. The fastest supported one is picked at startup, and they all give identical results. All `unsafe` code is in this file, and the lints in `Cargo.toml` deny it everywhere else.
+- **Web page** (`web/index.html`): loads the wasm build and holds the canvas it draws to. It shows a message if WebGL2 is missing.
 
 ## Data flow
 
@@ -31,9 +32,17 @@ Pixels keep the exact same point when panning, as only a whole number of pixels 
 
 Points in the two largest regions of the set are found with a formula instead of iterating.
 
+## Web build
+
+`just build-web` compiles for `wasm32-unknown-unknown`, generates the JavaScript that loads it with `wasm-bindgen`, and optimizes it with `wasm-opt`. `nix build .#web` runs the same recipe.
+
+The code is the same as the native app, except that the renderer draws rows one after another instead of in parallel, using the kernel without vector instructions. Threads would need a nightly toolchain and a server that sends cross-origin isolation headers.
+
+The `wasm-bindgen` tool must be the same version as the crate in `Cargo.lock`. `flake.nix` builds that version, and fails with a message if they differ.
+
 ## Environment
 
-`flake.nix` defines the package, the checks, and the development shell. Libraries that are opened at runtime (Vulkan, Wayland, X11) are added to the binary's rpath in the package and to `LD_LIBRARY_PATH` in the shell. `rust-toolchain.toml` only affects rustup users; Nix ignores it.
+`flake.nix` defines the native and web packages, the checks, and the development shell. Libraries that are opened at runtime (Vulkan, Wayland, X11) are added to the binary's rpath in the package and to `LD_LIBRARY_PATH` in the shell. `rust-toolchain.toml` only affects rustup users; Nix ignores it.
 
 ## Testing
 

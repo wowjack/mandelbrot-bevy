@@ -1,5 +1,10 @@
 //! The inner loop that iterates points, with versions for the vector instructions of x86-64 CPUs.
 
+#![allow(
+    unsafe_code,
+    reason = "vector instructions need unsafe; the rest of the crate denies it"
+)]
+
 /// Number of points iterated at once. This is several vectors, as one alone would spend most of
 /// its time waiting for the result of the previous instruction.
 pub const LANES: usize = 32;
@@ -42,14 +47,23 @@ impl Kernel {
     }
 
     pub fn fastest() -> Self {
-        Self::supported().pop().expect("the scalar kernel is always supported")
+        Self::supported()
+            .pop()
+            .expect("the scalar kernel is always supported")
     }
 
     /// Applies z = z² + c to each point until it escapes, at most `iterations` times.
     ///
     /// Returns the number of iterations applied to each point. A point with NaN for z is left as is.
     #[inline]
-    pub fn iterate(self, cx: &Lanes, cy: &Lanes, zx: &mut Lanes, zy: &mut Lanes, iterations: u32) -> Lanes {
+    pub fn iterate(
+        self,
+        cx: &Lanes,
+        cy: &Lanes,
+        zx: &mut Lanes,
+        zy: &mut Lanes,
+        iterations: u32,
+    ) -> Lanes {
         match self.0 {
             Implementation::Scalar => iterate_scalar(cx, cy, zx, zy, iterations),
             // SAFETY: `supported` only returns these kernels if the CPU has the instructions.
@@ -61,7 +75,13 @@ impl Kernel {
     }
 }
 
-fn iterate_scalar(cx: &Lanes, cy: &Lanes, zx: &mut Lanes, zy: &mut Lanes, iterations: u32) -> Lanes {
+fn iterate_scalar(
+    cx: &Lanes,
+    cy: &Lanes,
+    zx: &mut Lanes,
+    zy: &mut Lanes,
+    iterations: u32,
+) -> Lanes {
     std::array::from_fn(|i| {
         let (mut x, mut y) = (zx[i], zy[i]);
         let (mut x2, mut y2) = (x * x, y * y);
@@ -95,7 +115,13 @@ mod x86 {
             not_escaped: $not_escaped:expr, select: $select:expr, any: $any:expr $(,)?
         ) => {
             #[target_feature(enable = $feature)]
-            pub fn $name(cx: &Lanes, cy: &Lanes, zx: &mut Lanes, zy: &mut Lanes, iterations: u32) -> Lanes {
+            pub fn $name(
+                cx: &Lanes,
+                cy: &Lanes,
+                zx: &mut Lanes,
+                zy: &mut Lanes,
+                iterations: u32,
+            ) -> Lanes {
                 const VECTORS: usize = LANES / $width;
 
                 #[target_feature(enable = $feature)]
@@ -110,7 +136,9 @@ mod x86 {
 
                 #[target_feature(enable = $feature)]
                 fn store(vectors: [$vector; VECTORS], lanes: &mut Lanes) {
-                    for (vector, values) in vectors.into_iter().zip(lanes.as_chunks_mut::<$width>().0) {
+                    for (vector, values) in
+                        vectors.into_iter().zip(lanes.as_chunks_mut::<$width>().0)
+                    {
                         // SAFETY: `values` is exactly one vector long, and may be unaligned.
                         unsafe { $store(values.as_mut_ptr(), vector) };
                     }
@@ -192,7 +220,11 @@ mod tests {
             };
             let expected = run(Kernel(Implementation::Scalar));
             for kernel in Kernel::supported() {
-                assert_eq!(run(kernel), expected, "{kernel:?} with {iterations} iterations");
+                assert_eq!(
+                    run(kernel),
+                    expected,
+                    "{kernel:?} with {iterations} iterations"
+                );
             }
         }
     }
