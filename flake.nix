@@ -59,14 +59,14 @@
           manifest = lib.importTOML ./Cargo.toml;
         in
         {
-          # Static files for the web version.
+          # The wasm file and its JavaScript bindings.
           web = pkgs.rustPlatform.buildRustPackage {
             pname = "${manifest.package.name}-web";
             inherit (manifest.package) version;
 
             src = lib.fileset.toSource {
               root = ./.;
-              fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./justfile ./src ./web ];
+              fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./justfile ./src ];
             };
             cargoLock.lockFile = ./Cargo.lock;
 

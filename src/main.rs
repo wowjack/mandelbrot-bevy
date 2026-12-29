@@ -35,11 +35,7 @@ fn main() {
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "Mandelbrot".into(),
-                    // These only affect the web build. The canvas is in `web/index.html`.
-                    canvas: Some("#mandelbrot".into()),
-                    fit_canvas_to_parent: true,
-                    // Keep browser shortcuts such as reloading the page working.
-                    prevent_default_event_handling: false,
+                    // `canvas` is left unset so that the web build works in any page: it adds its own.
                     ..default()
                 }),
                 ..default()

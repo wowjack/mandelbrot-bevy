@@ -18,8 +18,8 @@ Enter the development shell with `nix develop`, or automatically with [direnv](h
 | Action | Command |
 | --- | --- |
 | Run | `just dev` |
-| Run the web version at <http://localhost:8080> | `just dev-web` |
-| Build the web version to `target/web` | `just build-web` |
+| Run the web version in a test page at <http://localhost:8080> | `just dev-web` |
+| Build the wasm file and its bindings to `target/web` | `just build-web` |
 | Format | `just fmt` |
 | Lint, for native and the web | `just lint` |
 | Test | `just test` |
@@ -32,11 +32,29 @@ Without entering the shell:
 | --- | --- |
 | Run | `nix run` |
 | Build to `./result` | `nix build` |
-| Build the web version to `./result` | `nix build .#web` |
+| Build the wasm file and its bindings to `./result` | `nix build .#web` |
 | Build everything, test, and lint | `nix flake check` |
 | Update nixpkgs and the toolchain | `nix flake update` |
 
-The web version is a folder of static files that any web server can host. Opening `index.html` directly from disk does not work.
+### Adding it to a web page
+
+Put `mandelbrot_bevy.js` and `mandelbrot_bevy_bg.wasm` in the same folder on the server, and load them from any page:
+
+```html
+<script type="module">
+  import init from "./mandelbrot_bevy.js";
+  init();
+</script>
+```
+
+The app adds its own canvas to the end of the body, 1280 by 720 pixels. To change the size, use CSS with `!important`, as the canvas has the default size in its `style` attribute:
+
+```css
+canvas {
+  width: 100% !important;
+  height: 600px !important;
+}
+```
 
 The native app needs a Vulkan driver. NixOS provides one through `hardware.graphics.enable`; on other distributions the Nix build may not find the host's driver without a wrapper such as [nixGL](https://github.com/nix-community/nixGL).
 
