@@ -50,7 +50,7 @@
           buildInputs = old.buildInputs ++ [ pkgs.aws-lc ];
         });
 
-      # Used by `just build-web`.
+      # Used by `just build-wasm`.
       webTools = pkgs: with pkgs; [ binaryen just lld (wasmBindgen pkgs) ];
     in
     {
@@ -75,7 +75,7 @@
             dontUseJustCheck = true;
             dontUseJustInstall = true;
 
-            buildPhase = "just build-web";
+            buildPhase = "just build-wasm";
             doCheck = false; # the tests run in the default package
             installPhase = "cp -r target/web $out";
 
@@ -141,7 +141,7 @@
           packages = with pkgs; [
             cargo
             clippy
-            miniserve # serves the web version for `just dev-web`
+            miniserve # serves the web version for `just dev-wasm`
             pkg-config
             rust-analyzer
             rustc

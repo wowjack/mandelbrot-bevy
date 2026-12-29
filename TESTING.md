@@ -15,7 +15,7 @@ Tests are in a `tests` module at the bottom of each source file.
 
 ## Manual checks
 
-The tests do not cover what reaches the screen, and only run natively. After updating Bevy, run the app with `just dev`, and in a browser with `just dev-web`, and check that:
+The tests do not cover what reaches the screen, and only run natively. After updating Bevy, run the app with `just dev`, and in a browser with `just dev-wasm`, and check that:
 
 1. Scrolling zooms around the cursor.
 2. The image fills the window after resizing it, and still responds to scrolling.

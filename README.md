@@ -18,8 +18,8 @@ Enter the development shell with `nix develop`, or automatically with [direnv](h
 | Action | Command |
 | --- | --- |
 | Run | `just dev` |
-| Run the web version in a test page at <http://localhost:8080> | `just dev-web` |
-| Build the wasm file and its bindings to `target/web` | `just build-web` |
+| Run the web version in a test page at <http://localhost:8080> | `just dev-wasm` |
+| Build the wasm file and its bindings to `target/web` | `just build-wasm` |
 | Format | `just fmt` |
 | Lint, for native and the web | `just lint` |
 | Test | `just test` |

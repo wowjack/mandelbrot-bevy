@@ -11,16 +11,16 @@ dev:
     cargo run --release
 
 # Build the web version and serve it in a minimal page at http://localhost:8080
-dev-web: (bundle-web web_dev_dir)
+dev-wasm: (bundle-wasm web_dev_dir)
     cp web/index.html {{ web_dev_dir }}/
     miniserve --interfaces 127.0.0.1 --port 8080 --index index.html {{ web_dev_dir }}
 
 # Build the optimized wasm file and its JavaScript bindings to target/web
-build-web: (bundle-web web_dir)
+build-wasm: (bundle-wasm web_dir)
     wasm-opt -O3 {{ web_dir }}/mandelbrot_bevy_bg.wasm --output {{ web_dir }}/mandelbrot_bevy_bg.wasm
 
 [private]
-bundle-web out_dir:
+bundle-wasm out_dir:
     cargo build --locked --release --target {{ wasm_target }}
     wasm-bindgen --target web --no-typescript --out-dir {{ out_dir }} target/{{ wasm_target }}/release/mandelbrot_bevy.wasm
 
