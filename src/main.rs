@@ -6,6 +6,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::dev_tools::fps_overlay::FpsOverlayPlugin;
 use bevy::input::mouse::MouseScrollUnit;
 use bevy::math::DVec2;
+use bevy::picking::pointer::PointerId;
 use bevy::prelude::*;
 use bevy::render::render_resource::*;
 use bevy::time::Real;
@@ -54,12 +55,14 @@ fn main() {
             ),
         )
         .add_observer(handle_scroll)
+        .add_observer(handle_press)
+        .add_observer(handle_drag)
         .run();
 }
 
 /// What to draw. The image is redrawn at the end of any frame where this changes.
 #[derive(Component)]
-#[require(Canvas)]
+#[require(Canvas, Grabbed)]
 struct MandelbrotRender {
     pub image_handle: Handle<Image>,
     pub depth: u32,
@@ -70,6 +73,10 @@ struct MandelbrotRender {
 /// Draws the image of the `MandelbrotRender` on the same entity.
 #[derive(Component, Default)]
 struct Canvas(Renderer);
+
+/// The pointer that last pressed the image, and the point that was under it.
+#[derive(Component, Default)]
+struct Grabbed(Option<(PointerId, DVec2)>);
 
 fn init(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.spawn(Camera2d);
@@ -192,32 +199,69 @@ fn window_resized(
     surface.image_handle = handle;
 }
 
-#[expect(
-    dead_code,
-    reason = "drag to pan is disabled; add it as an observer in main to enable it"
-)]
-fn handle_drag(
-    on: On<PointerDrag>,
-    mut surface_query: Query<&mut MandelbrotRender>,
+/// Position in the viewport relative to the center of the image, in pixels, with y increasing downwards.
+fn offset_from_center(
+    camera: &Camera,
+    camera_gtrans: &GlobalTransform,
+    position: Vec2,
+) -> Option<DVec2> {
+    let world_pos = camera.viewport_to_world_2d(camera_gtrans, position).ok()?;
+    Some(world_pos.as_dvec2() * DVec2::new(1., -1.))
+}
+
+/// Remembers which point was pressed, for `handle_drag` to keep under the pointer.
+fn handle_press(
+    on: On<PointerPress>,
+    mut surface_query: Query<(&MandelbrotRender, &mut Grabbed)>,
     camera_query: Query<(&Camera, &GlobalTransform)>,
 ) {
+    if on.button != PointerButton::Primary {
+        return;
+    }
     let Ok((camera, camera_gtrans)) = camera_query.single() else {
         return;
     };
-    let Ok(delta_pos) = camera.viewport_to_world_2d(camera_gtrans, on.delta) else {
+    let Ok((surface, mut grabbed)) = surface_query.single_mut() else {
         return;
     };
-    let Ok(zero_pos) = camera.viewport_to_world_2d(camera_gtrans, Vec2::ZERO) else {
+    let Some(offset) = offset_from_center(camera, camera_gtrans, on.pointer.position) else {
         return;
     };
-    let delta = delta_pos - zero_pos;
+    grabbed.0 = Some((on.pointer.id, surface.center + offset * surface.scale));
+}
 
-    let Ok(mut surface) = surface_query.single_mut() else {
+/// Moves the image so that the point that was pressed is under the pointer.
+///
+/// Using that point instead of the distance moved means that errors don't add up, that zooming while
+/// dragging works, and that it doesn't matter if the event is also sent to the target's parents.
+fn handle_drag(
+    on: On<PointerDrag>,
+    mut surface_query: Query<(&mut MandelbrotRender, &Grabbed)>,
+    camera_query: Query<(&Camera, &GlobalTransform)>,
+) {
+    if on.button != PointerButton::Primary {
+        return;
+    }
+    let Ok((camera, camera_gtrans)) = camera_query.single() else {
         return;
     };
-    let scale = surface.scale;
-    surface.center.x -= delta.x as f64 * scale;
-    surface.center.y += delta.y as f64 * scale;
+    let Ok((mut surface, grabbed)) = surface_query.single_mut() else {
+        return;
+    };
+    let Some((_, point)) = grabbed.0.filter(|(id, _)| *id == on.pointer.id) else {
+        return;
+    };
+    let Some(offset) = offset_from_center(camera, camera_gtrans, on.pointer.position) else {
+        return;
+    };
+
+    // The renderer can only reuse the image when moving by whole pixels. The pointer can be between
+    // pixels on high-density screens, where this is at most half a pixel off.
+    let pixels = ((point - surface.center) / surface.scale - offset).round();
+    if pixels != DVec2::ZERO {
+        let movement = pixels * surface.scale;
+        surface.center += movement;
+    }
 }
 
 fn handle_scroll(
@@ -339,6 +383,10 @@ fn keep_rendering(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::{CameraProjection, NormalizedRenderTarget, RenderTargetInfo};
+    use bevy::input::touch::TouchPhase;
+    use bevy::picking::{backend::HitData, pointer::Location};
+    use bevy::window::WindowRef;
 
     /// An app without a window that shows a 16x16 image.
     fn test_app() -> (App, Entity) {
@@ -477,25 +525,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn scrolling_over_text_zooms_once_around_the_cursor() {
-        use bevy::camera::{CameraProjection, NormalizedRenderTarget, RenderTargetInfo};
-        use bevy::input::touch::TouchPhase;
-        use bevy::picking::{
-            backend::HitData,
-            pointer::{Location, PointerId},
-        };
-        use bevy::window::WindowRef;
-
-        let (mut app, entity) = test_app();
-        app.add_observer(handle_scroll);
-
-        // The cursor is 4 pixels right of and above the center of a 16x16 window
-        let mut window = Window {
+    /// Adds a 16x16 window with a camera, and text inside another entity. Returns the window and text.
+    fn add_window(app: &mut App) -> (Entity, Entity) {
+        let window = Window {
             resolution: (16, 16).into(),
             ..default()
         };
-        window.set_cursor_position(Some(Vec2::new(12., 4.)));
         let window = app.world_mut().spawn((window, PrimaryWindow)).id();
         let mut camera = Camera::default();
         camera.computed.target_info = Some(RenderTargetInfo {
@@ -505,43 +540,200 @@ mod tests {
         let mut projection = OrthographicProjection::default_2d();
         projection.update(16., 16.);
         camera.computed.clip_from_view = projection.get_clip_from_view();
-        let camera = app
-            .world_mut()
-            .spawn((camera, GlobalTransform::IDENTITY))
-            .id();
+        app.world_mut().spawn((camera, GlobalTransform::IDENTITY));
 
         let text = app.world_mut().spawn_empty().id();
         app.world_mut().spawn_empty().add_child(text);
+        (window, text)
+    }
+
+    fn pointer(window: Entity, id: PointerId, position: Vec2) -> Pointer {
         let target =
             NormalizedRenderTarget::Window(WindowRef::Entity(window).normalize(None).unwrap());
+        Pointer::new(id, Location { target, position })
+    }
+
+    fn scroll(app: &mut App, (window, entity): (Entity, Entity), position: Vec2, lines: f32) {
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(position));
         app.world_mut().trigger(PointerScroll {
-            entity: text,
-            pointer: Pointer::new(
-                PointerId::Mouse,
-                Location {
-                    target,
-                    position: Vec2::new(12., 4.),
-                },
-            ),
+            entity,
+            pointer: pointer(window, PointerId::Mouse, position),
             unit: MouseScrollUnit::Line,
             x: 0.,
-            y: 1.,
-            hit: HitData::new(camera, 0., None, None),
+            y: lines,
+            hit: HitData::new(entity, 0., None, None),
             phase: TouchPhase::Moved,
         });
+    }
 
-        let surface = surface(&app, entity);
-        assert!(
-            (surface.scale - 0.125 * 0.8).abs() < 1e-9,
-            "scale is {}",
-            surface.scale
-        );
+    fn press(
+        app: &mut App,
+        (window, entity): (Entity, Entity),
+        id: PointerId,
+        button: PointerButton,
+        position: Vec2,
+    ) {
+        app.world_mut().trigger(PointerPress {
+            entity,
+            pointer: pointer(window, id, position),
+            button,
+            hit: HitData::new(entity, 0., None, None),
+            count: 1,
+        });
+    }
+
+    fn drag(
+        app: &mut App,
+        (window, entity): (Entity, Entity),
+        id: PointerId,
+        button: PointerButton,
+        [from, to]: [Vec2; 2],
+    ) {
+        app.world_mut().trigger(PointerDrag {
+            entity,
+            pointer: pointer(window, id, to),
+            button,
+            distance: to - from,
+            delta: to - from,
+        });
+    }
+
+    /// The point shown at a position in the 16x16 window.
+    fn point_at(app: &App, entity: Entity, position: Vec2) -> DVec2 {
+        let surface = surface(app, entity);
+        surface.center + (position.as_dvec2() - 8.) * surface.scale
+    }
+
+    #[test]
+    fn scrolling_over_text_zooms_once_around_the_cursor() {
+        let (mut app, entity) = test_app();
+        app.add_observer(handle_scroll);
+        let target = add_window(&mut app);
+
+        let cursor = Vec2::new(12., 4.);
+        let before = point_at(&app, entity, cursor);
+        scroll(&mut app, target, cursor, 1.);
+
+        let scale = surface(&app, entity).scale;
+        assert!((scale - 0.125 * 0.8).abs() < 1e-9, "scale is {scale}");
         // The point under the cursor stays the same
-        let under_cursor = surface.center + DVec2::new(4., -4.) * surface.scale;
-        assert!(
-            (under_cursor - DVec2::new(4., -4.) * 0.125).length() < 1e-6,
-            "{under_cursor}"
+        let after = point_at(&app, entity, cursor);
+        assert!((after - before).length() < 1e-6, "{before} became {after}");
+    }
+
+    #[test]
+    fn dragging_keeps_the_same_point_under_the_pointer() {
+        for scale in [1., 0.125, 1e-6, 1e-12] {
+            let (mut app, entity) = test_app();
+            app.add_observer(handle_press).add_observer(handle_drag);
+            let target = add_window(&mut app);
+            app.world_mut()
+                .get_mut::<MandelbrotRender>(entity)
+                .unwrap()
+                .scale = scale;
+
+            // The last positions are between pixels, and outside the window
+            let start = Vec2::new(12., 4.);
+            let path = [(11., 6.), (3., 9.), (3.4, 9.7), (-20.3, 40.6)].map(Vec2::from);
+            let point = point_at(&app, entity, start);
+            press(
+                &mut app,
+                target,
+                PointerId::Mouse,
+                PointerButton::Primary,
+                start,
+            );
+            let mut previous = start;
+            for position in path {
+                drag(
+                    &mut app,
+                    target,
+                    PointerId::Mouse,
+                    PointerButton::Primary,
+                    [previous, position],
+                );
+                previous = position;
+                let error = (point_at(&app, entity, position) - point) / scale;
+                assert!(
+                    error.abs().max_element() < 0.51,
+                    "off by {error} pixels at {position} with scale {scale}"
+                );
+                // Only whole pixels, so that the renderer can reuse the image
+                let moved = surface(&app, entity).center / scale;
+                assert!(
+                    (moved - moved.round()).abs().max_element() < 1e-3,
+                    "moved by {moved} pixels"
+                );
+                app.update();
+                assert_is_drawn(&app, entity);
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_while_dragging_keeps_the_same_point_under_the_pointer() {
+        let (mut app, entity) = test_app();
+        app.add_observer(handle_scroll)
+            .add_observer(handle_press)
+            .add_observer(handle_drag);
+        let target = add_window(&mut app);
+
+        let positions = [(12., 4.), (5.4, 6.3), (9., 11.), (2.7, 3.)].map(Vec2::from);
+        let point = point_at(&app, entity, positions[0]);
+        press(
+            &mut app,
+            target,
+            PointerId::Mouse,
+            PointerButton::Primary,
+            positions[0],
         );
+        for (step, lines) in positions.windows(2).zip([5., -8., 3.]) {
+            // The scroll handler already sees the new position, as when both happen in one frame
+            scroll(&mut app, target, step[1], lines);
+            drag(
+                &mut app,
+                target,
+                PointerId::Mouse,
+                PointerButton::Primary,
+                [step[0], step[1]],
+            );
+            let error = (point_at(&app, entity, step[1]) - point) / surface(&app, entity).scale;
+            assert!(error.abs().max_element() < 0.51, "off by {error} pixels");
+        }
+    }
+
+    #[test]
+    fn only_the_pressed_pointer_and_primary_button_drag() {
+        let (mut app, entity) = test_app();
+        app.add_observer(handle_press).add_observer(handle_drag);
+        let target = add_window(&mut app);
+        let path = [Vec2::new(12., 4.), Vec2::new(3., 9.)];
+
+        for button in [PointerButton::Secondary, PointerButton::Middle] {
+            press(&mut app, target, PointerId::Mouse, button, path[0]);
+            drag(&mut app, target, PointerId::Mouse, button, path);
+        }
+        assert_eq!(surface(&app, entity).center, DVec2::ZERO);
+
+        // With two fingers, the image follows the last one to touch it
+        for id in [1, 2].map(PointerId::Touch) {
+            press(&mut app, target, id, PointerButton::Primary, path[0]);
+        }
+        let mut drag_finger = |id| {
+            drag(
+                &mut app,
+                target,
+                PointerId::Touch(id),
+                PointerButton::Primary,
+                path,
+            );
+            surface(&app, entity).center
+        };
+        assert_eq!(drag_finger(1), DVec2::ZERO);
+        assert_eq!(drag_finger(2), DVec2::new(9., -5.) * 0.125);
     }
 
     #[test]

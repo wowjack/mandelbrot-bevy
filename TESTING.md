@@ -15,9 +15,10 @@ Tests are in a `tests` module at the bottom of each source file.
 
 ## Manual checks
 
-The tests do not cover what reaches the screen, and only run natively. After updating Bevy, run the app with `just dev`, and in a browser with `just dev-wasm`, and check that:
+The tests do not cover what reaches the screen, and only run natively. After updating Bevy, run the app with `just run`, and in a browser with `just dev-wasm`, and check that:
 
 1. Scrolling zooms around the cursor.
-2. The image fills the window after resizing it, and still responds to scrolling.
-3. The arrow keys change the detail and WASD pans, smoothly while held.
-4. The window is up to date after starting and resizing without any other input.
+2. Dragging moves the image with the cursor, at any zoom level.
+3. The image fills the window after resizing it, and still responds to scrolling.
+4. The arrow keys change the detail and WASD pans, smoothly while held.
+5. The window is up to date after starting and resizing without any other input.

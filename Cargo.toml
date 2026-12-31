@@ -11,7 +11,18 @@ repository = "https://github.com/wowjack/mandelbrot_bevy"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-bevy = { version = "0.20.1", features = ["bevy_dev_tools", "render_dev_tools"] }
+# The default features include 3D, audio and more, which would make the web version much larger
+bevy = { version = "0.20.1", default-features = false, features = [
+    "2d_bevy_render",
+    "ui_bevy_render",
+    "default_platform",
+    "bevy_picking",
+    "ui_picking",
+    "sprite_picking",
+    # For the FPS overlay
+    "bevy_dev_tools",
+    "render_dev_tools",
+] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.11.0"
@@ -23,3 +34,9 @@ unsafe_code = "deny"
 # Computing the image is too slow without any optimization
 [profile.dev]
 opt-level = 1
+
+# Optimizes for speed as much as possible, but is slow to build. Used by `just build-wasm`
+[profile.wasm-release]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

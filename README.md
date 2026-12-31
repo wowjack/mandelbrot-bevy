@@ -1,6 +1,6 @@
 # Interative Mandelbrot Render
 
-Scroll to zoom. Up arrow key to increase maximum iterations (increase detail), down arrow key to decrease. \
+Scroll to zoom, and click and drag to move. Up arrow key to increase maximum iterations (increase detail), down arrow key to decrease. \
 Execute `$ nix run`
 
 ![image](./images/img.png)
@@ -17,13 +17,15 @@ Enter the development shell with `nix develop`, or automatically with [direnv](h
 
 | Action | Command |
 | --- | --- |
-| Run | `just dev` |
+| Run a debug build | `just dev` |
 | Run the web version in a test page at <http://localhost:8080> | `just dev-wasm` |
-| Build the wasm file and its bindings to `target/web` | `just build-wasm` |
+| Build the optimized native app and web version | `just build` |
+| Build only the wasm file and its bindings, to `target/web` | `just build-wasm` |
+| Run the optimized app | `just run` |
 | Format | `just fmt` |
 | Lint, for native and the web | `just lint` |
 | Test | `just test` |
-| Lint and test | `just check` |
+| Check formatting, lint, and test | `just check` |
 | Clean | `just clean` |
 
 Without entering the shell:
